@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { fetchTeaserFromBrowser } from "@/lib/browser-prices";
+import { buildMeliaBookingUrl } from "@/lib/booking-link";
 
 type PriceResponse = {
   teaser?: {
@@ -18,7 +20,17 @@ type PriceResponse = {
   };
   auth?: { loggedIn: boolean; detail?: string };
   usedCookie?: boolean;
-  meta?: { fetchedAt?: string };
+  meta?: {
+    fetchedAt?: string;
+    cookieDiagnosis?: { warnings: string[] };
+    hint?: string;
+  };
+};
+
+type BrowserTeaser = {
+  public?: { perNight: number };
+  rewardsTeaser?: { perNight: number };
+  error?: string;
 };
 
 function defaultCheckIn(): string {
@@ -33,12 +45,20 @@ function defaultCheckOut(): string {
   return d.toISOString().slice(0, 10);
 }
 
+function nightsBetween(checkIn: string, checkOut: string): number {
+  const a = new Date(checkIn);
+  const b = new Date(checkOut);
+  return Math.max(1, Math.round((b.getTime() - a.getTime()) / 86400000));
+}
+
 export default function Home() {
   const [checkIn, setCheckIn] = useState(defaultCheckIn);
   const [checkOut, setCheckOut] = useState(defaultCheckOut);
   const [currency, setCurrency] = useState("EUR");
   const [loading, setLoading] = useState(false);
+  const [loadingBrowser, setLoadingBrowser] = useState(false);
   const [data, setData] = useState<PriceResponse | null>(null);
+  const [browserTeaser, setBrowserTeaser] = useState<BrowserTeaser | null>(null);
   const [raw, setRaw] = useState("");
 
   const qs = useMemo(() => {
@@ -53,9 +73,20 @@ export default function Home() {
     return p.toString();
   }, [checkIn, checkOut, currency]);
 
-  async function load() {
+  const nights = useMemo(() => nightsBetween(checkIn, checkOut), [checkIn, checkOut]);
+  const meliaPublicUrl = useMemo(
+    () => buildMeliaBookingUrl(checkIn, checkOut, false),
+    [checkIn, checkOut]
+  );
+  const meliaRewardsUrl = useMemo(
+    () => buildMeliaBookingUrl(checkIn, checkOut, true),
+    [checkIn, checkOut]
+  );
+
+  async function loadServer() {
     setLoading(true);
     setData(null);
+    setBrowserTeaser(null);
     try {
       const res = await fetch(`/api/prices?${qs}`);
       const json = await res.json();
@@ -68,12 +99,38 @@ export default function Home() {
     }
   }
 
+  async function loadBrowser() {
+    setLoadingBrowser(true);
+    setBrowserTeaser(null);
+    const result = await fetchTeaserFromBrowser(currency, "MA");
+    setBrowserTeaser({
+      public: result.public ? { perNight: result.public.perNight } : undefined,
+      rewardsTeaser: result.rewardsTeaser
+        ? { perNight: result.rewardsTeaser.perNight }
+        : undefined,
+      error: result.error,
+    });
+    setLoadingBrowser(false);
+  }
+
+  const serverBlocked = Boolean(data?.teaser?.error?.includes("blocked"));
+  const hasBrowserTeaser = Boolean(browserTeaser?.public || browserTeaser?.rewardsTeaser);
+
   return (
     <main>
       <h1>SOL Oasis Marrakech</h1>
       <p className="subtitle">
         Meliá hotel code <strong>6883</strong> — public vs MeliáRewards pricing for your dates.
       </p>
+
+      <div className="card callout">
+        <strong>Vercel + cookies:</strong> Meliá often blocks cloud servers even with{" "}
+        <code>MELIA_COOKIE</code>. Before fetching, log in at{" "}
+        <a href="https://www.melia.com/en" target="_blank" rel="noreferrer">
+          melia.com
+        </a>{" "}
+        in <em>this same browser</em>, then use <strong>Fetch from your browser</strong> (recommended).
+      </div>
 
       <div className="card">
         <div className="row">
@@ -107,33 +164,65 @@ export default function Home() {
             </select>
           </div>
         </div>
-        <button type="button" onClick={load} disabled={loading}>
-          {loading ? "Fetching…" : "Get prices"}
+        <button type="button" className="secondary" onClick={loadServer} disabled={loading}>
+          {loading ? "Fetching…" : "Get prices (Vercel server)"}
+        </button>
+        <button type="button" onClick={loadBrowser} disabled={loadingBrowser}>
+          {loadingBrowser ? "Fetching…" : "Fetch teaser from your browser"}
         </button>
       </div>
 
-      {data && (
+      {data?.meta?.cookieDiagnosis?.warnings?.length ? (
+        <div className="card callout-warn">
+          <strong>Cookie check (server):</strong>
+          <ul className="compact">
+            {data.meta.cookieDiagnosis.warnings.map((w) => (
+              <li key={w.slice(0, 40)}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {serverBlocked && (
+        <div className="card callout-warn">
+          Server requests were blocked by Akamai. This is expected on Vercel — use the browser
+          button above or open booking on Meliá directly.
+        </div>
+      )}
+
+      <div className="card links-row">
+        <a className="button-link" href={meliaPublicUrl} target="_blank" rel="noreferrer">
+          Open public rates on melia.com
+        </a>
+        <a className="button-link primary" href={meliaRewardsUrl} target="_blank" rel="noreferrer">
+          Open MeliáRewards rates on melia.com
+        </a>
+      </div>
+
+      {(data || hasBrowserTeaser) && (
         <div className="card price-grid">
-          {data.auth?.loggedIn ? (
-            <span className="badge badge-ok">MeliáRewards session active</span>
-          ) : (
+          {data?.auth?.loggedIn ? (
+            <span className="badge badge-ok">MeliáRewards session active (server)</span>
+          ) : data?.usedCookie ? (
             <span className="badge badge-warn">
-              {data.usedCookie ? "Cookie set — not logged in" : "Set MELIA_COOKIE on Vercel for member session"}
+              Cookie sent to server — {data.auth?.detail ?? "session not verified"}
             </span>
-          )}
+          ) : null}
 
           <div className="price-box">
             <h3>Public (teaser / night)</h3>
             <div className="amount">
-              {data.teaser?.public
-                ? `${data.teaser.public.perNight} ${currency}`
-                : data.teaser?.error ?? "—"}
+              {browserTeaser?.public
+                ? `${browserTeaser.public.perNight} ${currency}`
+                : data?.teaser?.public
+                  ? `${data.teaser.public.perNight} ${currency}`
+                  : browserTeaser?.error ?? data?.teaser?.error ?? "—"}
             </div>
-            {data.estimatedFromTeaser?.public && (
+            {browserTeaser?.public && (
               <p className="note">
-                Est. stay total ~{data.estimatedFromTeaser.public.estimatedTotal}{" "}
-                {data.estimatedFromTeaser.public.currency} ({data.estimatedFromTeaser.public.nights}{" "}
-                nights)
+                Est. {nights} nights ~{" "}
+                {Math.round(browserTeaser.public.perNight * nights * 100) / 100} {currency}
+                (browser)
               </p>
             )}
           </div>
@@ -141,42 +230,26 @@ export default function Home() {
           <div className="price-box">
             <h3>MeliáRewards (teaser / night)</h3>
             <div className="amount">
-              {data.teaser?.meliaRewardsTeaser
-                ? `${data.teaser.meliaRewardsTeaser.perNight} ${currency}`
-                : "—"}
+              {browserTeaser?.rewardsTeaser
+                ? `${browserTeaser.rewardsTeaser.perNight} ${currency}`
+                : data?.teaser?.meliaRewardsTeaser
+                  ? `${data.teaser.meliaRewardsTeaser.perNight} ${currency}`
+                  : "—"}
             </div>
-            {data.estimatedFromTeaser?.meliaRewards && (
+            {browserTeaser?.rewardsTeaser && (
               <p className="note">
-                Est. member total ~{data.estimatedFromTeaser.meliaRewards.estimatedTotal}{" "}
-                {data.estimatedFromTeaser.meliaRewards.currency}
+                Est. {nights} nights ~{" "}
+                {Math.round(browserTeaser.rewardsTeaser.perNight * nights * 100) / 100} {currency}
+                (browser teaser; log in on melia.com for exact member totals)
               </p>
             )}
           </div>
-
-          {data.stayRates?.public?.lowest && (
-            <div className="price-box">
-              <h3>Lowest parsed (public search)</h3>
-              <div className="amount">
-                {data.stayRates.public.lowest.amount} {data.stayRates.public.lowest.currency}
-              </div>
-            </div>
-          )}
-
-          {data.stayRates?.meliaRewardsPreferred?.lowest && (
-            <div className="price-box">
-              <h3>Lowest parsed (rewards search)</h3>
-              <div className="amount">
-                {data.stayRates.meliaRewardsPreferred.lowest.amount}{" "}
-                {data.stayRates.meliaRewardsPreferred.lowest.currency}
-              </div>
-            </div>
-          )}
         </div>
       )}
 
       {raw && (
         <div className="card">
-          <label>Full API response</label>
+          <label>Full server API response</label>
           <pre>{raw}</pre>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { HOTEL } from "@/lib/constants";
-import { getMeliaCookie } from "@/lib/melia-client";
+import { diagnoseCookie, getMeliaCookie, normalizeCookieHeader } from "@/lib/melia-client";
 import { fetchAuthStatus, fetchGatewayTeaserPrices } from "@/lib/prices";
 import { fetchStayRates } from "@/lib/stay-rates";
 
@@ -14,8 +14,9 @@ export async function GET(request: NextRequest) {
   const countryCode = searchParams.get("countryCode") ?? "MA";
   const adults = Math.max(1, parseInt(searchParams.get("adults") ?? "2", 10));
   const rooms = Math.max(1, parseInt(searchParams.get("rooms") ?? "1", 10));
-  const cookieOverride = searchParams.get("cookie") ?? undefined;
+  const cookieOverride = normalizeCookieHeader(searchParams.get("cookie"));
   const cookie = cookieOverride || getMeliaCookie();
+  const cookieDiagnosis = diagnoseCookie(cookie);
 
   if (!checkIn || !checkOut || !DATE_RE.test(checkIn) || !DATE_RE.test(checkOut)) {
     return NextResponse.json(
@@ -99,7 +100,10 @@ export async function GET(request: NextRequest) {
     },
     meta: {
       fetchedAt: new Date().toISOString(),
-      docs: "Set MELIA_COOKIE on Vercel for Akamai + MeliáRewards session",
+      source: "vercel-server",
+      cookieDiagnosis,
+      hint:
+        "If teaser.error mentions Akamai, use the app's「Fetch from your browser」button while logged in at melia.com in the same browser.",
     },
   });
 }

@@ -15,17 +15,27 @@ Returns:
 - **stayRates** — parsed from `/en/booking/room-and-rates` (public vs `mrw=true`)
 - **auth** — whether `MELIA_COOKIE` looks like a logged-in Rewards session
 
-## MeliáRewards (your account)
+## MeliáRewards & cookies (important)
 
-1. Log in at [melia.com](https://www.melia.com/en).
-2. In DevTools → Application → Cookies → `www.melia.com`, copy the full cookie string (or export all cookies for the site).
-3. In Vercel: **Project → Settings → Environment Variables** → add:
+**Vercel’s servers are often blocked by Meliá (Akamai) even when `MELIA_COOKIE` is set.** Your response (`Gateway blocked`) usually means the cookie was sent, but the **IP is a datacenter**, not your home browser.
 
-   `MELIA_COOKIE` = paste cookie string
+### What works on the deployed app
 
-4. Redeploy.
+1. Log in at [melia.com](https://www.melia.com/en) in the **same browser** you use for the app.
+2. Click **“Fetch teaser from your browser”** — the request goes from **your PC** to `gateway.melia.com` with your session cookies.
+3. For **exact dates** (14 nights in July 2027, etc.), use **“Open MeliáRewards rates on melia.com”** — that opens the official room & rate list (with `mrw=true` when logged in).
 
-Meliá’s edge (Akamai) often **blocks datacenter IPs** (local curl, some Vercel runs) without a valid browser cookie. The cookie from your logged-in session usually fixes that and enables member-oriented searches (`mrw=true`).
+### Optional: `MELIA_COOKIE` on Vercel (often still blocked)
+
+Only useful for server-side automation if Melia accepts it. To copy it correctly:
+
+1. Log in at melia.com.
+2. **F12 → Network** → refresh the hotel or booking page.
+3. Click any request to **`www.melia.com`**.
+4. Copy the full **`Cookie:`** request header (one long string with `;` between values).
+5. Must include Akamai keys such as **`_abck`**, **`bm_sz`**, or **`ak_bmsc`**, plus **`uidcookie_visitor`** — not just a single login cookie.
+
+Paste into Vercel → `MELIA_COOKIE` → redeploy.
 
 The **prices** endpoint also returns `flexibleRewardsServicePrice` **without** login (member teaser). Logged-in stay totals still need a working booking page fetch.
 
